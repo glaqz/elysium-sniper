@@ -1,0 +1,17 @@
+{
+  "name": "elysium-sniper",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "bot": "node bot.mjs",
+    "check": "node --check server.mjs && node --check bot.mjs && node --check rpc-upstream.mjs && node --check app.mjs && node --check chain.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2"
+  }
+}

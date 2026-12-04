@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Elysium Trade Desk</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="brand"><span class="mark">◆</span> Elysium Sniper</div><div class="top-actions"><span class="network">Elysium Mainnet</span><button id="wallet">Connect wallet</button></div></header>
+<main>
+<section class="hero"><div class="eyebrow">ELYSIUM TRADING</div><h1>Multi-wallet trading</h1><p>Queue buys and sells by contract address, then review live quotes before submitting.</p></section>
+<div class="layout">
+<section class="panel discovery"><div class="panel-head"><div><h2>Elysium markets</h2><p>Montra, Ascend and DexScreener</p></div><button id="refresh" aria-label="Refresh markets">↻</button></div>
+<input id="search" type="search" placeholder="Search name, symbol or address" aria-label="Search markets">
+<div id="markets" aria-live="polite">Loading markets…</div>
+</section>
+<div class="desk">
+<section class="panel wallet-panel"><div class="panel-head"><div><h2>Wallets</h2><p>Create a wallet or restore an encrypted backup.</p></div><div class="wallet-actions"><button id="manage" class="primary">Generate wallet</button><button id="restore-wallet">Restore backup</button><button id="fund-wallets">Distribute funds</button></div></div><ul id="wallets"></ul></section>
+<section class="panel sniper" id="launch-sniper" aria-labelledby="sniper-title">
+<div class="panel-head"><div><h2 id="sniper-title">Launch sniper</h2><p>Watch one contract. Send one batch when the entry checks pass.</p></div><strong id="sniper-state">Idle</strong></div>
+<div class="sniper-fields">
+<label class="sniper-contract">Token contract<input id="sniper-token" placeholder="0x…" spellcheck="false"></label>
+<label>Venue<select id="sniper-venue"><option>Montra</option><option>Ascend</option><option>Uniswap v4</option></select></label>
+<label>HYPE per wallet<input id="sniper-spend" inputmode="decimal" placeholder="0.00"></label>
+<label>Minimum tokens per wallet<input id="sniper-min" inputmode="decimal" placeholder="0.00"></label>
+<label>Maximum gas in HYPE per wallet<input id="sniper-gas" inputmode="decimal" value="0.01"></label>
+<label>Slippage limit (%)<input id="sniper-slip" inputmode="decimal" value="1"></label>
+<label>Watch duration (minutes)<input id="sniper-window" type="number" min="1" max="60" value="5"></label>
+</div>
+<details class="sniper-wallets"><summary id="sniper-wallet-count">Select browser wallets</summary><div id="sniper-wallets"></div></details>
+<p id="sniper-total"></p>
+<label class="sniper-consent"><input id="sniper-consent" type="checkbox"> I authorize one buy per selected wallet when these limits are met.</label>
+<div class="actions"><button id="sniper-arm" class="primary">Arm sniper</button><button id="sniper-stop" disabled>Disarm</button></div>
+<p id="sniper-status" role="status">Keep this page open while the sniper is armed.</p>
+</section>
+<section class="panel queue"><div class="panel-head"><div><h2>Trade queue <span id="count">0</span></h2><p>Trade against HYPE on Elysium</p></div><button id="add" class="quiet">+ Add token</button></div>
+<div id="rows"></div>
+<div class="settings"><label for="slippage">Slippage per order</label><div><input id="slippage" value="1" inputmode="decimal" aria-label="Slippage percentage"> %</div></div>
+<div class="total"><span>Total buy spend <small> · before gas</small></span><strong id="total">0 HYPE</strong></div>
+<div class="actions"><button id="quotes" class="primary">Get quotes</button><button id="submit" disabled>Submit trades</button></div>
+<p id="status" role="status"></p>
+</section>
+<section class="panel activity"><div class="panel-head"><div><h2>Activity</h2><p id="activity-empty">Submitted trades will appear here.</p></div></div><ol id="activity"></ol></section>
+</div>
+</div>
+</main>
+<footer><span>Chain ID 99901</span><a href="https://elysium.kinetiq.xyz/ecosystem" target="_blank" rel="noopener">Elysium ecosystem ↗</a></footer>
+<template id="row-template">
+<div class="order">
+<div class="order-head"><strong class="order-label"></strong><div class="order-actions"><button class="all-wallets" type="button">Copy to all wallets</button><button class="remove" aria-label="Remove order">×</button></div></div>
+<div class="fields">
+<label>Token contract<input class="address" placeholder="0x…" spellcheck="false" autocomplete="off"></label>
+<label><span class="amount-unit">Amount (HYPE)</span><input class="amount" placeholder="0.00" inputmode="decimal"></label>
+<label>Venue<select class="venue"><option>Montra</option><option>Ascend</option><option>Uniswap v4</option></select></label>
+<label>Side<select class="side"><option>Buy</option><option>Sell</option></select></label>
+<label>Wallet<select class="signer"></select></label>
+</div>
+<p class="result" aria-live="polite"></p>
+</div>
+</template>
+<dialog id="wallet-dialog" aria-labelledby="wallet-title">
+<form method="dialog"><div class="panel-head"><h2 id="wallet-title">Generate wallet</h2><button aria-label="Close wallet manager">×</button></div></form>
+<p id="wallet-instructions"></p>
+<label id="wallet-count-field">Number of wallets<input id="wallet-count" type="number" min="1" max="100" step="1" value="100"></label>
+<label>Backup password<input id="backup-password" type="password" autocomplete="new-password"></label>
+<label id="backup-file-field" hidden>Encrypted backup file<input id="backup-file" type="file" accept="application/json,.json"></label>
+<div class="wallet-dialog-actions">
+<button class="primary" id="create-wallet">Generate and download backup</button>
+<button class="primary" id="import-wallet" hidden>Restore wallet</button>
+<a id="download-wallet" hidden>Download backup again</a>
+</div>
+<p id="wallet-status" role="status"></p>
+</dialog>
+<dialog id="fund-dialog" aria-labelledby="fund-title">
+<form method="dialog"><div class="panel-head"><h2 id="fund-title">Distribute funds</h2><button aria-label="Close distribution">×</button></div></form>
+<label>Source wallet<select id="fund-source"></select></label>
+<label>Asset<select id="fund-kind"><option value="native">HYPE</option><option value="token">ERC-20 token</option></select></label>
+<label id="fund-token-field" hidden>Token contract<input id="fund-token" placeholder="0x…" spellcheck="false"></label>
+<label>Distribution method<select id="fund-mode"><option value="each">Same amount per wallet</option><option value="total">Split a total equally</option><option value="custom">Custom amount per wallet</option></select></label>
+<label id="fund-amount-field"><span id="fund-amount-label">Amount per wallet</span><input id="fund-amount" inputmode="decimal" placeholder="0.00"></label>
+<fieldset><legend>Recipient browser wallets</legend><div id="fund-recipients"></div></fieldset>
+<div class="wallet-dialog-actions"><button id="fund-review">Review distribution</button><button id="fund-send" class="primary" disabled>Send distribution</button></div>
+<p id="fund-status" role="status"></p>
+<ol id="fund-plan"></ol>
+</dialog>
+<dialog id="market-dialog" aria-labelledby="market-title">
+<form method="dialog"><div class="panel-head"><h2 id="market-title">Market details</h2><button aria-label="Close market details">×</button></div></form>
+<p id="market-contract"></p>
+<p id="market-detail-status" role="status"></p>
+<dl id="market-metrics"></dl>
+<section id="market-trades-section" hidden><h3>Recent swaps</h3><ol id="market-trades"></ol></section>
+<div class="wallet-dialog-actions"><a id="market-external" target="_blank" rel="noopener">View market</a><a id="market-docs" target="_blank" rel="noopener">API docs</a></div>
+</dialog>
+<script type="module" src="app.mjs"></script>
+</body></html>

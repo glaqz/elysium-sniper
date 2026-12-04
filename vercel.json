@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "functions": {
+    "api/desk.mjs": {
+      "includeFiles": "{index.html,style.css,app.mjs,chain.mjs,ethers.js}"
+    }
+  },
+  "rewrites": [
+    {"source": "/", "destination": "/api/desk?desk_path=/"},
+    {"source": "/:path((?!api/).*)", "destination": "/api/desk?desk_path=/:path"}
+  ]
+}

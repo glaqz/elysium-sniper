@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: elysium-sniper-web
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run check
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DESK_PASSWORD
+        generateValue: true
+      - key: ELYSIUM_RPC_URL
+        sync: false
+  - type: worker
+    name: elysium-sniper-telegram
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run check
+    startCommand: npm run bot
+    envVars:
+      - key: ELYSIUM_RPC_URL
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_ALLOWED_USER_IDS
+        sync: false
+      - key: TRADE_DESK_URL
+        sync: false

@@ -1,0 +1,14 @@
+{
+  "name": "Elysium Sniper",
+  "description": "Elysium multi-wallet launch watcher and Telegram companion.",
+  "buildpacks": [{"url":"heroku/nodejs"}],
+  "env": {
+    "NODE_ENV": {"value":"production"},
+    "DESK_PASSWORD": {"description":"At least 12 characters. Web login username is desk.","generator":"secret"},
+    "ELYSIUM_RPC_URL": {"description":"Private Elysium RPC URL.","required":false},
+    "TELEGRAM_BOT_TOKEN": {"description":"BotFather token for the optional worker.","required":false},
+    "TELEGRAM_ALLOWED_USER_IDS": {"description":"Comma-separated Telegram user IDs.","required":false},
+    "TRADE_DESK_URL": {"description":"Deployed HTTPS web app URL.","required":false}
+  },
+  "formation": {"web":{"quantity":1}}
+}
