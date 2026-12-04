@@ -9,9 +9,11 @@
   "scripts": {
     "start": "node server.mjs",
     "bot": "node bot.mjs",
-    "check": "node --check server.mjs && node --check bot.mjs && node --check rpc-upstream.mjs && node --check app.mjs && node --check chain.mjs"
+    "check": "node --check server.mjs && node --check bot.mjs && node --check rpc-upstream.mjs && node --check app.mjs && node --check chain.mjs",
+    "postinstall": "node -e \"require('node:fs').copyFileSync('node_modules/ethers/dist/ethers.min.js','ethers.js')\""
   },
   "dependencies": {
-    "@neondatabase/serverless": "1.2.2"
+    "@neondatabase/serverless": "1.2.2",
+    "ethers": "6.16.0"
   }
 }

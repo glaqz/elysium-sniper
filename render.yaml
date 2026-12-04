@@ -7,6 +7,8 @@ services:
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
+      - key: DATABASE_URL
+        sync: false
       - key: NODE_ENV
         value: production
       - key: DESK_PASSWORD

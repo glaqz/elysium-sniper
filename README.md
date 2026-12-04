@@ -22,9 +22,14 @@ Push the extracted files to a Git repository linked to Render, then create a Blu
 | --- | --- |
 | `NODE_ENV=production` | Enables the production password requirement. |
 | `DESK_PASSWORD` | At least 12 characters. Web login username is `desk`. |
+| `DATABASE_URL` | Optional Neon Postgres URL for shared transaction activity. |
 | `ELYSIUM_RPC_URL` | Elysium chain 99901 RPC. The public endpoint is a fallback for reads. |
 | `TELEGRAM_BOT_TOKEN` | BotFather token for the bot worker. |
 | `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated authorized Telegram user IDs. Send `/start` to the running bot to see your ID. |
 | `TRADE_DESK_URL` | HTTPS URL of the browser app. |
 
 Configure secrets in the hosting dashboard. The package contains no credentials. A successful health response confirms the process is up. For RPC verification, request an on-chain quote or run the Telegram `/status` command.
+
+## Vercel
+
+The Node function serves the same authenticated web app. Set the same web environment variables before deployment. Run Telegram as a separate persistent worker.
