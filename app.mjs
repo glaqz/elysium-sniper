@@ -80,6 +80,7 @@ function renderControls() {
   $('#quotes').disabled = busy || !active.length;
   $('#add').disabled = busy || rows.length >= MAX_WALLETS;
   $('#wallet').disabled = busy;
+  $('#sniper-arm').disabled = busy || Boolean(sniper);
   $('#wallet').textContent = account ? account.slice(0,6) + '…' + account.slice(-4) : 'Connect wallet';
   $('#wallet').title = account;
   $('#slippage').disabled = busy;
@@ -918,7 +919,7 @@ function sniperState(state) {
   $('#sniper-state').textContent = state;
   $('#launch-sniper').dataset.state = state.toLowerCase();
   for (const field of [...sniperFields,...$('#sniper-wallets').querySelectorAll('input,button')]) field.disabled = Boolean(sniper);
-  $('#sniper-arm').disabled = Boolean(sniper);
+  $('#sniper-arm').disabled = busy || Boolean(sniper);
   $('#sniper-check').disabled = Boolean(sniper) || checkingSniperQuote;
   $('#sniper-stop').disabled = !sniper || Boolean(sniper.stopAfterWave);
   $('#sniper-stop').textContent = sniper?.broadcasting ? 'Stop remaining' : 'Disarm';
