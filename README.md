@@ -1,6 +1,6 @@
 # Elysium Sniper
 
-The browser monitors a contract on Montra, an Ascend HYPE pool, or a supported Uniswap v4 pool. An armed run submits at most one buy per eligible browser wallet. It checks minimum output, slippage, gas budget, balance, and expiry. Keep the tab open and the browser running while armed. Wallet secrets stay in the browser. Save the encrypted backup before funding accounts.
+The browser monitors a contract on Montra, an Ascend HYPE pool, or a supported Uniswap v4 pool. An armed run submits at most one buy per eligible browser wallet. It checks minimum output, slippage, gas budget, balance, and expiry. Keep the tab open and the browser running while armed. Encrypted wallet groups persist in browser storage for this site. Unlock them with the backup password after a reload, or use Lock to remove unlocked keys from the current session. Save the encrypted backup before funding accounts. The sniper accepts an optional local start time and an adjustable quote interval. A refresh never rearms a run.
 
 Telegram supports `/snipe CONTRACT HYPE montra`. It opens the browser with the contract, amount per wallet, and venue prefilled. Set the remaining limits and arm the run in the browser. The bot also supports `/quote`, `/buy`, `/sell`, and `/batch`. Telegram does not hold wallet keys.
 

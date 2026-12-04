@@ -26,7 +26,7 @@
 <div class="sniper-readout" aria-label="Sniper status">
 <div><span>Latest quote</span><strong id="sniper-quote">—</strong></div>
 <div><span>Wallets ready</span><strong id="sniper-ready">—</strong></div>
-<div><span>Time remaining</span><strong id="sniper-time">—</strong></div>
+<div><span id="sniper-time-label">Time remaining</span><strong id="sniper-time">—</strong></div>
 </div>
 <div class="sniper-fields">
 <label class="sniper-contract">Token contract<input id="sniper-token" placeholder="0x…" spellcheck="false"></label>
@@ -36,6 +36,8 @@
 <label>Maximum gas in HYPE per wallet<input id="sniper-gas" inputmode="decimal" value="0.01"></label>
 <label>Slippage limit (%)<input id="sniper-slip" inputmode="decimal" value="1"></label>
 <label>Watch duration (minutes)<input id="sniper-window" type="number" min="1" max="60" value="5"></label>
+<label>Start at (optional)<input id="sniper-start" type="datetime-local"></label>
+<label>Quote interval<select id="sniper-interval"><option value="1500">Fast · 1.5 seconds</option><option value="3000">Balanced · 3 seconds</option><option value="5000">Conservative · 5 seconds</option></select></label>
 </div>
 <details class="sniper-wallets"><summary id="sniper-wallet-count">Select browser wallets</summary><div id="sniper-wallets"></div></details>
 <p id="sniper-total"></p>
@@ -43,7 +45,7 @@
 <div class="actions sniper-actions"><button id="sniper-check">Check quote</button><button id="sniper-arm" class="primary">Arm sniper</button><button id="sniper-stop" disabled>Disarm</button></div>
 <p id="sniper-status" role="status">Keep this page open while the sniper is armed.</p>
 </section>
-<section class="panel wallet-panel" id="wallet-panel"><div class="panel-head"><div><h2>Wallets</h2><p>Create a wallet or restore an encrypted backup.</p></div><div class="wallet-actions"><button id="manage" class="primary">Generate wallet</button><button id="restore-wallet">Restore backup</button><button id="fund-wallets">Distribute funds</button></div></div><ul id="wallets"></ul></section>
+<section class="panel wallet-panel" id="wallet-panel"><div class="panel-head"><div><h2>Wallets</h2><p id="vault-status">Wallet backups are encrypted in this browser.</p></div><div class="wallet-actions"><button id="manage" class="primary">Generate wallet</button><button id="unlock-wallets">Unlock saved</button><button id="lock-wallets" disabled>Lock</button><button id="restore-wallet">Restore backup</button><button id="fund-wallets">Distribute funds</button></div></div><ul id="wallets"></ul></section>
 <section class="panel queue"><div class="panel-head"><div><h2>Trade queue <span id="count">0</span></h2><p>Trade against HYPE on Elysium</p></div><button id="add" class="quiet">+ Add token</button></div>
 <div id="rows"></div>
 <div class="settings"><label for="slippage">Slippage per order</label><div><input id="slippage" value="1" inputmode="decimal" aria-label="Slippage percentage"> %</div></div>
@@ -73,11 +75,13 @@
 <form method="dialog"><div class="panel-head"><h2 id="wallet-title">Generate wallet</h2><button aria-label="Close wallet manager">×</button></div></form>
 <p id="wallet-instructions"></p>
 <label id="wallet-count-field">Number of wallets<input id="wallet-count" type="number" min="1" max="100" step="1" value="100"></label>
+<label id="vault-group-field" hidden>Saved wallet group<select id="vault-group"></select></label>
 <label>Backup password<input id="backup-password" type="password" autocomplete="new-password"></label>
 <label id="backup-file-field" hidden>Encrypted backup file<input id="backup-file" type="file" accept="application/json,.json"></label>
 <div class="wallet-dialog-actions">
 <button class="primary" id="create-wallet">Generate and download backup</button>
 <button class="primary" id="import-wallet" hidden>Restore wallet</button>
+<button class="primary" id="unlock-wallet-group" hidden>Unlock wallet group</button>
 <a id="download-wallet" hidden>Download backup again</a>
 </div>
 <p id="wallet-status" role="status"></p>

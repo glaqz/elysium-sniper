@@ -558,23 +558,77 @@ function clearBackupLink() {
   backupLink.removeAttribute('href');
   backupLink.hidden = true;
 }
-function openWalletDialog(restore) {
+const vaultKey = 'elysium.encrypted-wallets.v1';
+const unlockedGroups = new Set();
+function vaultEntries() {
+  try {
+    const items = JSON.parse(localStorage.getItem(vaultKey) ?? '[]');
+    return Array.isArray(items) ? items.filter(entry =>
+      addressOK(entry?.id ?? '') && Array.isArray(entry.addresses) && typeof entry.backup === 'string') : [];
+  } catch { return []; }
+}
+function saveWalletGroup(signers,backup) {
+  const addresses = signers.map(signer => signer.address.toLowerCase());
+  const id = addresses[0];
+  const groups = vaultEntries();
+  const previous = groups.find(group => group.id === id);
+  if (!previous || previous.addresses.length <= addresses.length) {
+    localStorage.setItem(vaultKey,JSON.stringify([...groups.filter(group => group.id !== id),{id,addresses,backup}]));
+  }
+  if (!previous || previous.addresses.length <= addresses.length || previous.addresses.every(address => localWallets.has(address))) {
+    unlockedGroups.add(id);
+  }
+}
+function renderVault() {
+  const entries = vaultEntries();
+  const stored = new Set(entries.flatMap(entry => entry.addresses));
+  const locked = [...stored].filter(address => !localWallets.has(address)).length;
+  $('#vault-status').textContent = stored.size
+    ? `${stored.size} saved · ${localWallets.size} unlocked · ${locked} locked in this browser`
+    : 'Generate or restore a wallet to save its encrypted backup in this browser.';
+  $('#unlock-wallets').disabled = !entries.some(entry => !unlockedGroups.has(entry.id) && entry.addresses.some(address => !localWallets.has(address)));
+  $('#lock-wallets').disabled = !localWallets.size;
+}
+function openWalletDialog(mode) {
   if (busy) return;
-  $('#wallet-title').textContent = restore ? 'Restore backup' : 'Generate wallet';
-  $('#wallet-instructions').textContent = restore
-    ? 'Choose the encrypted JSON backup you saved and enter its password.'
-    : 'Set a password of at least 12 characters. The browser will derive wallets from one seed phrase and download an encrypted JSON backup.';
+  const restore = mode === 'restore';
+  const unlock = mode === 'unlock';
+  const generate = mode === 'generate';
+  if (unlock) {
+    const locked = vaultEntries().filter(entry => !unlockedGroups.has(entry.id) && entry.addresses.some(address => !localWallets.has(address)));
+    if (!locked.length) return;
+    $('#vault-group').replaceChildren(...locked.map(entry => new Option(
+      `${entry.addresses.length} wallet(s) · ${entry.id.slice(0,8)}…${entry.id.slice(-4)}`,entry.id)));
+  }
+  $('#wallet-title').textContent = unlock ? 'Unlock saved wallets' : restore ? 'Restore backup' : 'Generate wallet';
+  $('#wallet-instructions').textContent = unlock ? 'Enter this group’s backup password to use its wallets again.'
+    : restore ? 'Choose the encrypted JSON backup you saved and enter its password.'
+    : 'Set a backup password of at least 12 characters. An encrypted backup will also be downloaded.';
+  $('#vault-group-field').hidden = !unlock;
   $('#backup-file-field').hidden = !restore;
-  $('#wallet-count-field').hidden = restore;
-  $('#backup-password').autocomplete = restore ? 'current-password' : 'new-password';
-  $('#create-wallet').hidden = restore;
+  $('#wallet-count-field').hidden = !generate;
+  $('#backup-password').autocomplete = generate ? 'new-password' : 'current-password';
+  $('#create-wallet').hidden = !generate;
   $('#import-wallet').hidden = !restore;
+  $('#unlock-wallet-group').hidden = !unlock;
   $('#wallet-status').textContent = '';
   dialog.showModal();
   $(restore ? '#backup-file' : '#backup-password').focus();
 }
-$('#manage').addEventListener('click', () => openWalletDialog(false));
-$('#restore-wallet').addEventListener('click', () => openWalletDialog(true));
+$('#manage').addEventListener('click', () => openWalletDialog('generate'));
+$('#restore-wallet').addEventListener('click', () => openWalletDialog('restore'));
+$('#unlock-wallets').addEventListener('click', () => openWalletDialog('unlock'));
+$('#lock-wallets').addEventListener('click', () => {
+  if (busy) return;
+  if (sniper) finishSniper(sniper,'Idle','Wallets locked. Sniper disarmed.');
+  unlockedGroups.clear();
+  localWallets.clear();
+  $('#wallets').replaceChildren();
+  walletChanged();
+  renderSniperWallets();
+  renderVault();
+});
+window.addEventListener('storage',event => { if (event.key === vaultKey) renderVault(); });
 dialog.addEventListener('close', () => {
   $('#backup-password').value = '';
   $('#backup-file').value = '';
@@ -605,46 +659,60 @@ function deriveWallets(first,count) {
   if (parent.deriveChild(0).address !== first.address) throw Error('The backup derivation path does not match.');
   return Array.from({length:count},(_,index) => parent.deriveChild(index));
 }
-async function manageWallet(restore) {
+async function readEncryptedWallets(data,password) {
+  if (data.format === 'elysium-hd-wallets-v1') {
+    if (!Number.isInteger(data.count) || data.count < 1 || data.count > MAX_WALLETS) throw Error('Invalid wallet count.');
+    const first = await Wallet.fromEncryptedJson(JSON.stringify(data.root),password);
+    return {signers:deriveWallets(first,data.count),root:first};
+  }
+  const wallets = data.format === 'elysium-wallets-v1' ? data.wallets : [data];
+  if (!Array.isArray(wallets) || wallets.length < 1 || wallets.length > 12) throw Error('Invalid backup.');
+  const signers = [];
+  for (const value of wallets) signers.push(await Wallet.fromEncryptedJson(JSON.stringify(value),password));
+  return {signers};
+}
+async function encryptedWalletBackup({signers,root},password) {
+  if (root) {
+    const entry = JSON.parse(await root.encrypt(password));
+    return JSON.stringify(signers.length === 1 ? entry : {format:'elysium-hd-wallets-v1',count:signers.length,root:entry});
+  }
+  const wallets = [];
+  for (const signer of signers) wallets.push(JSON.parse(await signer.encrypt(password)));
+  return JSON.stringify(wallets.length === 1 ? wallets[0] : {format:'elysium-wallets-v1',wallets});
+}
+async function manageWallet(mode) {
   if (busy) return;
+  const generate = mode === 'generate';
+  const restore = mode === 'restore';
+  const unlock = mode === 'unlock';
   const password = $('#backup-password').value;
   const feedback = $('#wallet-status');
   const file = $('#backup-file').files[0];
-  if (!password || (!restore && password.length < 12)) {
-    feedback.textContent = restore ? 'Enter the backup password.' : 'Use a backup password of at least 12 characters.';
+  const group = unlock ? vaultEntries().find(entry => entry.id === $('#vault-group').value) : null;
+  const count = Number($('#wallet-count').value);
+  if (!password || (generate && password.length < 12)) {
+    feedback.textContent = generate ? 'Use a backup password of at least 12 characters.' : 'Enter the backup password.';
     return;
   }
-  const count = Number($('#wallet-count').value);
-  if (!restore && (!Number.isInteger(count) || count < 1 || count > MAX_WALLETS)) {
+  if (generate && (!Number.isInteger(count) || count < 1 || count > MAX_WALLETS)) {
     feedback.textContent = 'Generate 1 to 100 wallets at a time.';
     return;
   }
-  if (restore && (!file || file.size > 64000)) { feedback.textContent = 'Choose an encrypted wallet JSON backup.'; return; }
+  if (restore && (!file || file.size > 64000) || unlock && !group) {
+    feedback.textContent = unlock ? 'This saved wallet group is unavailable.' : 'Choose an encrypted wallet JSON backup.';
+    return;
+  }
   busy = true;
   renderControls();
-  dialog.querySelector('form button').disabled = true;
-  $('#create-wallet').disabled = $('#import-wallet').disabled = true;
-  feedback.textContent = restore ? 'Unlocking backup…' : 'Encrypting backup…';
+  for (const button of dialog.querySelectorAll('button')) button.disabled = true;
+  feedback.textContent = generate ? 'Encrypting the wallet backup…' : 'Unlocking wallets…';
   try {
-    let signers;
-    if (restore) {
-      const data = JSON.parse(await file.text());
-      if (data.format === 'elysium-hd-wallets-v1') {
-        if (!Number.isInteger(data.count) || data.count < 1 || data.count > MAX_WALLETS) throw Error('Invalid wallet count.');
-        const first = await Wallet.fromEncryptedJson(JSON.stringify(data.root),password);
-        signers = deriveWallets(first,data.count);
-      } else {
-        const wallets = data.format === 'elysium-wallets-v1' ? data.wallets : [data];
-        if (!Array.isArray(wallets) || wallets.length < 1 || wallets.length > 12) throw Error('Invalid backup.');
-        signers = [];
-        for (const value of wallets) signers.push(await Wallet.fromEncryptedJson(JSON.stringify(value),password));
-      }
-    } else {
-      const first = Wallet.createRandom();
-      signers = deriveWallets(first,count);
-      feedback.textContent = 'Encrypting the shared seed backup…';
-      const root = JSON.parse(await first.encrypt(password));
-      const backup = JSON.stringify(count === 1 ? root : {format:'elysium-hd-wallets-v1',count,root});
+    const root = generate ? Wallet.createRandom() : null;
+    const decoded = generate ? {signers:deriveWallets(root,count),root}
+      : await readEncryptedWallets(JSON.parse(unlock ? group.backup : await file.text()),password);
+    const {signers} = decoded;
+    const backup = unlock ? null : await encryptedWalletBackup(decoded,password);
+    if (generate) {
       clearBackupLink();
       backupUrl = URL.createObjectURL(new Blob([backup],{type:'application/json'}));
       backupLink.href = backupUrl;
@@ -653,22 +721,30 @@ async function manageWallet(restore) {
       backupLink.click();
     }
     for (const signer of signers) addLocalWallet(signer);
+    let saved = true;
+    if (unlock) unlockedGroups.add(group.id);
+    else {
+      try { saveWalletGroup(signers,backup); }
+      catch { saved = false; }
+    }
     walletChanged();
     renderSniperWallets();
+    renderVault();
     const label = signers.length === 1 ? 'Wallet' : `${signers.length} wallets`;
-    feedback.textContent = restore ? label+' restored.' : label+' generated. Save the encrypted backup and keep the password before funding.';
-  } catch { feedback.textContent = 'Wallet backup could not be unlocked or created.'; }
+    feedback.textContent = label+(generate ? ' generated.' : unlock ? ' unlocked.' : ' restored.')+
+      (saved ? '' : ' Browser storage failed. Keep the encrypted backup to restore later.');
+  } catch { feedback.textContent = 'Wallet backup could not be unlocked or created. Check your password and try again.'; }
   finally {
     busy = false;
     $('#backup-password').value = '';
-    dialog.querySelector('form button').disabled = false;
-    $('#create-wallet').disabled = $('#import-wallet').disabled = false;
+    for (const button of dialog.querySelectorAll('button')) button.disabled = false;
     renderControls();
   }
 }
-
-$('#create-wallet').addEventListener('click',()=>void manageWallet(false));
-$('#import-wallet').addEventListener('click',()=>void manageWallet(true));
+$('#create-wallet').addEventListener('click',()=>void manageWallet('generate'));
+$('#import-wallet').addEventListener('click',()=>void manageWallet('restore'));
+$('#unlock-wallet-group').addEventListener('click',()=>void manageWallet('unlock'));
+renderVault();
 const fundDialog = $('#fund-dialog');
 const fundABI = new Interface([
   'function decimals() view returns (uint8)',
@@ -861,7 +937,23 @@ let sniper;
 let sniperTimer;
 let sniperClock;
 let checkingSniperQuote = false;
-const sniperFields = [...document.querySelectorAll('.sniper-fields input,.sniper-fields select'),$('#sniper-consent')];
+const sniperSettings = [...document.querySelectorAll('.sniper-fields input,.sniper-fields select')];
+const sniperFields = [...sniperSettings,$('#sniper-consent')];
+const sniperSettingsKey = 'elysium.sniper-settings.v1';
+try {
+  const saved = JSON.parse(localStorage.getItem(sniperSettingsKey) ?? '{}');
+  for (const field of sniperSettings) {
+    if (typeof saved[field.id] === 'string' && saved[field.id].length <= 128 && field.id !== 'sniper-start') field.value = saved[field.id];
+  }
+} catch { /* Storage may be disabled. */ }
+$('#sniper-consent').checked = false;
+function saveSniperSettings() {
+  try {
+    localStorage.setItem(sniperSettingsKey,JSON.stringify(Object.fromEntries(sniperSettings
+      .filter(field => field.id !== 'sniper-start').map(field => [field.id,field.value]))));
+  } catch { /* The current session still works. */ }
+}
+for (const field of sniperSettings) field.addEventListener('change',saveSniperSettings);
 
 function sniperStatus(message,failed = false) {
   $('#sniper-status').textContent = message;
@@ -925,7 +1017,10 @@ function sniperState(state) {
   $('#sniper-stop').textContent = sniper?.broadcasting ? 'Stop remaining' : 'Disarm';
 }
 function updateSniperClock() {
-  const seconds = sniper ? Math.max(0,Math.ceil((sniper.expires-Date.now())/1000)) : 0;
+  const now = Date.now();
+  const startsLater = sniper && now < sniper.startAt;
+  $('#sniper-time-label').textContent = startsLater ? 'Starts in' : 'Time remaining';
+  const seconds = sniper ? Math.max(0,Math.ceil(((startsLater ? sniper.startAt : sniper.expires)-now)/1000)) : 0;
   $('#sniper-time').textContent = sniper
     ? `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`
     : '—';
@@ -983,7 +1078,8 @@ function finishSniper(run,state,message,failed = false) {
 function retrySniper(run,message) {
   if (sniper !== run) return;
   sniperStatus(message);
-  sniperTimer = setTimeout(() => void checkSniper(run),1500);
+  const delay = Math.max(run.interval,Math.min(15000,run.startAt-Date.now()));
+  sniperTimer = setTimeout(() => void checkSniper(run),delay);
 }
 async function checkSniper(run) {
   if (sniper !== run) return;
@@ -991,6 +1087,7 @@ async function checkSniper(run) {
     finishSniper(run,'Expired','Watch window ended. No buys were submitted.');
     return;
   }
+  if (Date.now() < run.startAt) { retrySniper(run,'Waiting for the scheduled start'); return; }
   if (busy) { retrySniper(run,'Waiting for the active wallet operation'); return; }
   let ownsBusy = false;
   try {
@@ -1080,9 +1177,15 @@ $('#sniper-arm').addEventListener('click',() => {
     if (!/^\d+(\.\d{1,2})?$/.test(slip) || Number(slip) > 25) throw Error('Set slippage between 0% and 25%.');
     const minutes = Number($('#sniper-window').value);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) throw Error('Choose a watch window from 1 to 60 minutes.');
+    const startValue = $('#sniper-start').value;
+    const startAt = startValue ? new Date(startValue).getTime() : Date.now();
+    if (!Number.isFinite(startAt) || startValue && startAt <= Date.now()) throw Error('Choose a future start time or leave it empty.');
+    const interval = Number($('#sniper-interval').value);
+    if (![1500,3000,5000].includes(interval)) throw Error('Choose a valid quote interval.');
+    saveSniperSettings();
     sniper = {
-      order,wallets,minimum,
-      gasCap,slippage:BigInt(Math.round(Number(slip)*100)),expires:Date.now()+minutes*60000,
+      order,wallets,minimum,startAt,interval,
+      gasCap,slippage:BigInt(Math.round(Number(slip)*100)),expires:startAt+minutes*60000,
       chain:rpc('eth_chainId').then(value => value === CHAIN,() => false)
     };
     $('#sniper-ready').textContent = '—';
@@ -1090,7 +1193,7 @@ $('#sniper-arm').addEventListener('click',() => {
     updateSniperClock();
     sniperClock = setInterval(updateSniperClock,1000);
     sniperState('Armed');
-    sniperStatus('Watching for a verified entry…');
+    sniperStatus(startValue ? 'Waiting for the scheduled start.' : 'Watching for a verified entry…');
     void checkSniper(sniper);
   } catch (error) { sniperStatus(error.message,true); }
 });
@@ -1104,6 +1207,11 @@ $('#sniper-stop').addEventListener('click',() => {
   sniperState('Submitting');
   sniperStatus('Stopping after the current group. Already submitted trades will remain in Activity.');
 
+});
+window.addEventListener('pagehide',() => {
+  if (!sniper) return;
+  if (sniper.broadcasting) sniper.stopAfterWave = true;
+  else finishSniper(sniper,'Idle','Page closed. Sniper disarmed.');
 });
 for (const selector of ['#sniper-wallets','#sniper-spend','#sniper-gas']) $(selector).addEventListener('input',updateSniperTotal);
 for (const selector of ['#sniper-token','#sniper-venue','#sniper-spend']) $(selector).addEventListener('input',() => {
