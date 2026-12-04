@@ -257,8 +257,11 @@ function searchMarkets() {
 }
 
 let detailRevision = 0;
+let detailedMarket;
 async function showMarketDetails(token) {
   const dialog = $('#market-dialog');
+  detailedMarket = token;
+  $('#market-use-sniper').disabled = Boolean(sniper);
   const revision = ++detailRevision;
   const metrics = $('#market-metrics');
   const trades = $('#market-trades');
@@ -855,6 +858,8 @@ $('#fund-send').addEventListener('click',async () => {
 });
 let sniper;
 let sniperTimer;
+let sniperClock;
+let checkingSniperQuote = false;
 const sniperFields = [...document.querySelectorAll('.sniper-fields input,.sniper-fields select'),$('#sniper-consent')];
 
 function sniperStatus(message,failed = false) {
@@ -866,7 +871,7 @@ function sniperRecipients() {
 }
 function updateSniperTotal() {
   const recipients = sniperRecipients();
-  $('#sniper-wallet-count').textContent = 'Browser wallets · '+recipients.length+' selected';
+  $('#sniper-wallet-count').textContent = localWallets.size ? `Browser wallets · ${recipients.length} of ${localWallets.size} selected` : 'Select browser wallets';
   try {
     const total = amountIn($('#sniper-spend').value.trim()) * BigInt(recipients.length);
     const gas = amountIn($('#sniper-gas').value.trim()) * BigInt(recipients.length);
@@ -886,7 +891,15 @@ function renderSniperWallets() {
     for (const input of container.querySelectorAll('input')) input.checked = true;
     updateSniperTotal();
   });
-  if (localWallets.size) container.append(all);
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.textContent = 'Clear selection';
+  clear.disabled = Boolean(sniper);
+  clear.addEventListener('click',() => {
+    for (const input of container.querySelectorAll('input')) input.checked = false;
+    updateSniperTotal();
+  });
+  if (localWallets.size) container.append(all,clear);
   for (const [address,signer] of localWallets) {
     const label = document.createElement('label');
     const check = document.createElement('input');
@@ -903,22 +916,72 @@ function renderSniperWallets() {
 }
 function sniperState(state) {
   $('#sniper-state').textContent = state;
+  $('#launch-sniper').dataset.state = state.toLowerCase();
   for (const field of [...sniperFields,...$('#sniper-wallets').querySelectorAll('input,button')]) field.disabled = Boolean(sniper);
   $('#sniper-arm').disabled = Boolean(sniper);
-  $('#sniper-stop').disabled = !sniper || sniper.broadcasting;
+  $('#sniper-check').disabled = Boolean(sniper) || checkingSniperQuote;
+  $('#sniper-stop').disabled = !sniper || Boolean(sniper.stopAfterWave);
+  $('#sniper-stop').textContent = sniper?.broadcasting ? 'Stop remaining' : 'Disarm';
 }
+function updateSniperClock() {
+  const seconds = sniper ? Math.max(0,Math.ceil((sniper.expires-Date.now())/1000)) : 0;
+  $('#sniper-time').textContent = sniper
+    ? `${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`
+    : '—';
+}
+function showSniperQuote(probe) {
+  $('#sniper-quote').textContent = `${amountLabel(probe.output,probe.decimals)} ${probe.symbol}`;
+}
+function readSniperOrder() {
+  const address = $('#sniper-token').value.trim().toLowerCase();
+  if (!addressOK(address)) throw Error('Enter a valid token contract.');
+  const amount = $('#sniper-spend').value.trim();
+  amountIn(amount);
+  return {address,amount,venue:$('#sniper-venue').value,side:'Buy'};
+}
+$('#market-use-sniper').addEventListener('click',() => {
+  if (!detailedMarket || sniper) return;
+  $('#sniper-token').value = detailedMarket.address;
+  $('#sniper-venue').value = detailedMarket.venue;
+  $('#sniper-quote').textContent = '—';
+  $('#sniper-ready').textContent = '—';
+  $('#sniper-consent').checked = false;
+  $('#market-dialog').close();
+  $('#launch-sniper').scrollIntoView({block:'start'});
+  $('#sniper-spend').focus({preventScroll:true});
+});
+$('#sniper-check').addEventListener('click',async () => {
+  if (sniper || checkingSniperQuote) return;
+  checkingSniperQuote = true;
+  $('#sniper-check').disabled = true;
+  try {
+    const order = readSniperOrder();
+    sniperStatus('Checking the live route…');
+    const [probe,chain] = await Promise.all([quote(order,sniperRecipients()[0]),rpc('eth_chainId')]);
+    if (chain !== CHAIN) throw Error('Could not verify Elysium chain 99901.');
+    if (sniper || JSON.stringify(order) !== JSON.stringify(readSniperOrder())) return;
+    showSniperQuote(probe);
+    sniperStatus('Quote checked. Set your entry limits and arm when ready.');
+  } catch (error) {
+    if (!sniper) sniperStatus(error.message,true);
+  } finally {
+    checkingSniperQuote = false;
+    $('#sniper-check').disabled = Boolean(sniper);
+  }
+});
 function finishSniper(run,state,message,failed = false) {
   if (sniper !== run) return;
   sniper = null;
   clearTimeout(sniperTimer);
+  clearInterval(sniperClock);
+  updateSniperClock();
   $('#sniper-consent').checked = false;
   sniperState(state);
   sniperStatus(message,failed);
 }
 function retrySniper(run,message) {
   if (sniper !== run) return;
-  const left = Math.max(0,Math.ceil((run.expires-Date.now())/1000));
-  sniperStatus(`${message} · ${left} s remaining`);
+  sniperStatus(message);
   sniperTimer = setTimeout(() => void checkSniper(run),1500);
 }
 async function checkSniper(run) {
@@ -933,16 +996,18 @@ async function checkSniper(run) {
     if (!(await run.chain)) throw Error('Could not verify Elysium chain 99901.');
     // One live probe avoids quoting every wallet before a launch pool is usable.
     const probe = await quote(run.order,run.wallets[0]);
+    if (sniper !== run) return;
+    showSniperQuote(probe);
     const minimum = transferAmount(run.minimum,probe.decimals);
     if (probe.output < minimum) { retrySniper(run,'Waiting for your minimum output'); return; }
     if (sniper !== run || busy || Date.now() >= run.expires) { retrySniper(run,'Waiting for a fresh entry'); return; }
     busy = true;
     ownsBusy = true;
-    run.sending = true;
     renderControls();
     sniperState('Preflight');
     sniperStatus('Checking each wallet’s quote, balance and gas limit…');
     const prepared = await inGroups(run.wallets,async from => {
+      if (sniper !== run) return {from,error:'Disarmed.'};
       try {
         const live = from === run.wallets[0] ? probe : await quote(run.order,from);
         if (live.output < minimum) throw Error('Output below your minimum.');
@@ -959,9 +1024,9 @@ async function checkSniper(run) {
     });
     if (sniper !== run) return;
     const ready = prepared.filter(item => !item.error);
+    $('#sniper-ready').textContent = `${ready.length} / ${run.wallets.length}`;
     if (!ready.length) {
       const reason = prepared[0]?.error ?? 'No wallet passed preflight.';
-      run.sending = false;
       busy = false;
       renderControls();
       sniperState('Armed');
@@ -974,8 +1039,9 @@ async function checkSniper(run) {
     }
     run.broadcasting = true;
     sniperState('Submitting');
+    sniperStatus(`Submitting ${ready.length} ready wallet(s)…`);
     const sent = await inGroups(ready,async item => {
-      if (Date.now() >= run.expires || Date.now()-item.at > 60000) return 'skipped';
+      if (run.stopAfterWave || Date.now() >= run.expires || Date.now()-item.at > 60000) return 'skipped';
       try {
         const hash = await send(item.tx,item.gas,item.parameters);
         if (!/^0x[0-9a-f]{64}$/i.test(hash)) return 'unknown';
@@ -986,12 +1052,12 @@ async function checkSniper(run) {
     const count = sent.filter(value => value === 'submitted').length;
     const uncertain = sent.filter(value => value === 'unknown').length;
     const skipped = run.wallets.length-count-uncertain;
-    finishSniper(run,'Complete',`${count} submitted, ${skipped} skipped, ${uncertain} uncertain.${uncertain ? ' Check wallet history before rearming.' : ' Track confirmations in Activity.'}`,uncertain > 0);
+    finishSniper(run,run.stopAfterWave ? 'Stopped' : 'Complete',`${count} submitted, ${skipped} skipped, ${uncertain} uncertain.${uncertain ? ' Check wallet history before rearming.' : ' Track confirmations in Activity.'}`,uncertain > 0);
   } catch (error) {
+    if (sniper !== run) return;
     if (run.broadcasting) finishSniper(run,'Stopped','Batch status may be incomplete. Check Activity and wallet history before rearming.',true);
     else if (!(await run.chain)) finishSniper(run,'Stopped',error.message,true);
     else {
-      run.sending = false;
       sniperState('Armed');
       retrySniper(run,'Waiting for a verified quote');
     }
@@ -1002,13 +1068,10 @@ async function checkSniper(run) {
 $('#sniper-arm').addEventListener('click',() => {
   if (sniper || busy) return;
   try {
-    const address = $('#sniper-token').value.trim().toLowerCase();
-    if (!addressOK(address)) throw Error('Enter a valid token contract.');
+    const order = readSniperOrder();
     const wallets = sniperRecipients();
     if (!wallets.length) throw Error('Select at least one unlocked browser wallet.');
     if (!$('#sniper-consent').checked) throw Error('Authorize the one-shot entry before arming.');
-    const amount = $('#sniper-spend').value.trim();
-    amountIn(amount);
     const gasCap = amountIn($('#sniper-gas').value.trim());
     const minimum = $('#sniper-min').value.trim();
     if (!/^\d{1,39}(\.\d{1,18})?$/.test(minimum) || !(Number(minimum) > 0)) throw Error('Set a positive minimum token output.');
@@ -1017,19 +1080,36 @@ $('#sniper-arm').addEventListener('click',() => {
     const minutes = Number($('#sniper-window').value);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) throw Error('Choose a watch window from 1 to 60 minutes.');
     sniper = {
-      order:{address,amount,venue:$('#sniper-venue').value,side:'Buy'},wallets,minimum,
+      order,wallets,minimum,
       gasCap,slippage:BigInt(Math.round(Number(slip)*100)),expires:Date.now()+minutes*60000,
       chain:rpc('eth_chainId').then(value => value === CHAIN,() => false)
     };
+    $('#sniper-ready').textContent = '—';
+    $('#sniper-quote').textContent = '—';
+    updateSniperClock();
+    sniperClock = setInterval(updateSniperClock,1000);
     sniperState('Armed');
     sniperStatus('Watching for a verified entry…');
     void checkSniper(sniper);
   } catch (error) { sniperStatus(error.message,true); }
 });
 $('#sniper-stop').addEventListener('click',() => {
-  if (sniper && !sniper.broadcasting) finishSniper(sniper,'Idle','Sniper disarmed.');
+  if (!sniper) return;
+  if (!sniper.broadcasting) {
+    finishSniper(sniper,'Idle','Sniper disarmed.');
+    return;
+  }
+  sniper.stopAfterWave = true;
+  sniperState('Submitting');
+  sniperStatus('Stopping after the current group. Already submitted trades will remain in Activity.');
+
 });
 for (const selector of ['#sniper-wallets','#sniper-spend','#sniper-gas']) $(selector).addEventListener('input',updateSniperTotal);
+for (const selector of ['#sniper-token','#sniper-venue','#sniper-spend']) $(selector).addEventListener('input',() => {
+  $('#sniper-quote').textContent = '—';
+  $('#sniper-ready').textContent = '—';
+  $('#sniper-consent').checked = false;
+});
 renderSniperWallets();
 $('#slippage').addEventListener('input', () => { rows.forEach(clearPreview); renderControls(); });
 $('#add').addEventListener('click', () => addRow());

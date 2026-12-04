@@ -5,18 +5,29 @@
 <title>Elysium Trade Desk</title><link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header><div class="brand"><span class="mark">◆</span> Elysium Sniper</div><div class="top-actions"><span class="network">Elysium Mainnet</span><button id="wallet">Connect wallet</button></div></header>
+<header><div class="header-inner">
+<a class="brand" href="#" aria-label="Elysium Sniper home"><span class="mark" aria-hidden="true">◆</span> Elysium Sniper</a>
+<nav aria-label="Trade Desk"><a href="#launch-sniper">Sniper</a><a href="#markets-panel">Markets</a><a href="#wallet-panel">Wallets</a><a href="#activity-panel">Activity</a></nav>
+<div class="top-actions"><span class="network">Elysium Mainnet</span><button id="wallet">Connect wallet</button></div>
+</div></header>
 <main>
-<section class="hero"><div class="eyebrow">ELYSIUM TRADING</div><h1>Multi-wallet trading</h1><p>Queue buys and sells by contract address, then review live quotes before submitting.</p></section>
+<section class="hero">
+<div class="hero-content"><span class="eyebrow">ELYSIUM MAINNET</span><h1>Elysium Sniper</h1><p>Watch a verified pool and submit one buy per selected wallet when your entry limits are met.</p><a class="hero-link" href="#launch-sniper">Set up an entry</a></div>
+<div class="hero-art" aria-hidden="true"><div class="orbit"></div><div class="orbit orbit-inner"></div><div class="orbit orbit-center"></div><div class="axis"></div><div class="pulse"></div></div>
+</section>
 <div class="layout">
-<section class="panel discovery"><div class="panel-head"><div><h2>Elysium markets</h2><p>Montra, Ascend and DexScreener</p></div><button id="refresh" aria-label="Refresh markets">↻</button></div>
+<section class="panel discovery" id="markets-panel"><div class="panel-head"><div><h2>Elysium markets</h2><p>Montra, Ascend and DexScreener</p></div><button id="refresh" aria-label="Refresh markets">↻</button></div>
 <input id="search" type="search" placeholder="Search name, symbol or address" aria-label="Search markets">
 <div id="markets" aria-live="polite">Loading markets…</div>
 </section>
 <div class="desk">
-<section class="panel wallet-panel"><div class="panel-head"><div><h2>Wallets</h2><p>Create a wallet or restore an encrypted backup.</p></div><div class="wallet-actions"><button id="manage" class="primary">Generate wallet</button><button id="restore-wallet">Restore backup</button><button id="fund-wallets">Distribute funds</button></div></div><ul id="wallets"></ul></section>
 <section class="panel sniper" id="launch-sniper" aria-labelledby="sniper-title">
-<div class="panel-head"><div><h2 id="sniper-title">Launch sniper</h2><p>Watch one contract. Send one batch when the entry checks pass.</p></div><strong id="sniper-state">Idle</strong></div>
+<div class="panel-head"><div><h2 id="sniper-title">Launch sniper</h2><p>Set the contract, spend, and conditions for a one-shot entry.</p></div><strong id="sniper-state">Idle</strong></div>
+<div class="sniper-readout" aria-label="Sniper status">
+<div><span>Latest quote</span><strong id="sniper-quote">—</strong></div>
+<div><span>Wallets ready</span><strong id="sniper-ready">—</strong></div>
+<div><span>Time remaining</span><strong id="sniper-time">—</strong></div>
+</div>
 <div class="sniper-fields">
 <label class="sniper-contract">Token contract<input id="sniper-token" placeholder="0x…" spellcheck="false"></label>
 <label>Venue<select id="sniper-venue"><option>Montra</option><option>Ascend</option><option>Uniswap v4</option></select></label>
@@ -29,9 +40,10 @@
 <details class="sniper-wallets"><summary id="sniper-wallet-count">Select browser wallets</summary><div id="sniper-wallets"></div></details>
 <p id="sniper-total"></p>
 <label class="sniper-consent"><input id="sniper-consent" type="checkbox"> I authorize one buy per selected wallet when these limits are met.</label>
-<div class="actions"><button id="sniper-arm" class="primary">Arm sniper</button><button id="sniper-stop" disabled>Disarm</button></div>
+<div class="actions sniper-actions"><button id="sniper-check">Check quote</button><button id="sniper-arm" class="primary">Arm sniper</button><button id="sniper-stop" disabled>Disarm</button></div>
 <p id="sniper-status" role="status">Keep this page open while the sniper is armed.</p>
 </section>
+<section class="panel wallet-panel" id="wallet-panel"><div class="panel-head"><div><h2>Wallets</h2><p>Create a wallet or restore an encrypted backup.</p></div><div class="wallet-actions"><button id="manage" class="primary">Generate wallet</button><button id="restore-wallet">Restore backup</button><button id="fund-wallets">Distribute funds</button></div></div><ul id="wallets"></ul></section>
 <section class="panel queue"><div class="panel-head"><div><h2>Trade queue <span id="count">0</span></h2><p>Trade against HYPE on Elysium</p></div><button id="add" class="quiet">+ Add token</button></div>
 <div id="rows"></div>
 <div class="settings"><label for="slippage">Slippage per order</label><div><input id="slippage" value="1" inputmode="decimal" aria-label="Slippage percentage"> %</div></div>
@@ -39,7 +51,7 @@
 <div class="actions"><button id="quotes" class="primary">Get quotes</button><button id="submit" disabled>Submit trades</button></div>
 <p id="status" role="status"></p>
 </section>
-<section class="panel activity"><div class="panel-head"><div><h2>Activity</h2><p id="activity-empty">Submitted trades will appear here.</p></div></div><ol id="activity"></ol></section>
+<section class="panel activity" id="activity-panel"><div class="panel-head"><div><h2>Activity</h2><p id="activity-empty">Submitted trades will appear here.</p></div></div><ol id="activity"></ol></section>
 </div>
 </div>
 </main>
@@ -88,7 +100,7 @@
 <p id="market-detail-status" role="status"></p>
 <dl id="market-metrics"></dl>
 <section id="market-trades-section" hidden><h3>Recent swaps</h3><ol id="market-trades"></ol></section>
-<div class="wallet-dialog-actions"><a id="market-external" target="_blank" rel="noopener">View market</a><a id="market-docs" target="_blank" rel="noopener">API docs</a></div>
+<div class="wallet-dialog-actions"><button id="market-use-sniper" class="primary">Use in sniper</button><a id="market-external" target="_blank" rel="noopener">View market</a><a id="market-docs" target="_blank" rel="noopener">API docs</a></div>
 </dialog>
 <script type="module" src="app.mjs"></script>
 </body></html>
