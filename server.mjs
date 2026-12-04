@@ -34,7 +34,7 @@ function fail(response,status,message) {
 
 export async function handleRequest(request,response) {
   response.setHeader('X-Content-Type-Options','nosniff');
-  response.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.montramarkets.xyz https://api.dexscreener.com https://api.ascendlaunch.xyz; frame-ancestors 'self'; base-uri 'none'");
+  response.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.montramarkets.xyz https://api.dexscreener.com https://api.ascendlaunch.xyz https://indexer.ascendlaunch.xyz; frame-ancestors 'self'; base-uri 'none'");
   try {
     response.setHeader('Cache-Control','no-store');
     const url = new URL(request.url,'http://localhost');

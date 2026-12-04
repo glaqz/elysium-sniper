@@ -13,6 +13,9 @@ const ROUTER = '0xa13f7611115752deb2b13813bdde16a5073e4b45';
 const ASCEND_HOOK = '0xe0def4221b9840a610d4e7d55812a79a6431a8ec';
 const ASCEND_ROUTER = '0x1b341fdd55d56f8e08409a2c25ddfad93eb03c1a';
 const WHYPE = '0xba876237b0f021a6c6d852d6c26e107997cc5e81';
+const ASCEND_INDEXER = 'https://indexer.ascendlaunch.xyz';
+const ASCEND_DEPLOYMENT = '99901:'+ASCEND_HOOK;
+const USDC = '0xb47c4c8f73f009cc0c0d3f92b388d13e293f0b65';
 const ASCEND_API = 'https://api.ascendlaunch.xyz';
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const QUOTER = '0x379f556c5a748bd7cc9baf0f7a344094ac1814f5';
@@ -76,27 +79,80 @@ export const montraMarket = address => cached(marketCache,address,async () => {
     throw Error('No verified Montra pool is available.');
   }
 });
+const ascendQuotes = [WHYPE,KNTQ,USDC];
+const indexedAscendPools = new Map();
+function ascendIdentity(token,quote,poolId) {
+  return addressOK(token ?? '') && ascendQuotes.includes(quote) &&
+    poolIdentity(token,quote,200,ASCEND_HOOK) === poolId?.toLowerCase();
+}
 function isAscendPair(pair) {
-  const base = pair.baseToken?.address?.toLowerCase();
-  return pair.chainId === 'elysium' && addressOK(base ?? '') &&
-    pair.quoteToken?.address?.toLowerCase() === WHYPE &&
-    poolIdentity(base,WHYPE,200,ASCEND_HOOK) === pair.pairAddress?.toLowerCase();
+  return pair.chainId === 'elysium' && ascendIdentity(
+    pair.baseToken?.address?.toLowerCase(),pair.quoteToken?.address?.toLowerCase(),pair.pairAddress);
+}
+function ascendIndex(path,query = {}) {
+  return json(ASCEND_INDEXER+path+'?'+new URLSearchParams({...query,deployment:ASCEND_DEPLOYMENT}));
+}
+function isAscendPool(pool) {
+  return ascendIdentity(pool.token?.toLowerCase(),pool.quote?.toLowerCase(),pool.pool_id);
+}
+function ascendMarketRow(pool) {
+  const address = pool.token.toLowerCase();
+  const quoteUsd = Number(pool.quote_usd);
+  return {
+    address,name:pool.name,symbol:pool.symbol,source:'Ascend',venue:'Ascend',
+    quoteSymbol:pool.quote_symbol, poolId:pool.pool_id,
+    marketCapUsd:Number(pool.mcap)*quoteUsd,
+    priceUsd:Number(pool.last_price)*quoteUsd,
+    volume24hUsd:Number(pool.volume_24h)*quoteUsd,
+    marketUrl:'https://app.ascendlaunch.xyz/tokens/'+address
+  };
+}
+export async function ascendMarkets() {
+  const pools = await ascendIndex('/pools',{limit:'30'});
+  if (!Array.isArray(pools)) throw Error('Ascend launches are unavailable.');
+  const verified = pools.filter(isAscendPool);
+  indexedAscendPools.clear();
+  for (const pool of verified) {
+    const key = pool.token.toLowerCase();
+    if (!indexedAscendPools.has(key) || pool.quote.toLowerCase() === WHYPE) indexedAscendPools.set(key,pool);
+  }
+  return verified.map(ascendMarketRow);
 }
 function ascendPair(address) {
+  const indexed = indexedAscendPools.get(address);
+  if (indexed) return Promise.resolve({pairAddress:indexed.pool_id,quoteToken:{address:indexed.quote,symbol:indexed.quote_symbol}});
   return cached(marketCache,'ascend:'+address,async () => {
-    const pairs = await json(DEX+'/token-pairs/v1/elysium/'+address);
-    const pair = Array.isArray(pairs) && pairs.find(p => p.baseToken?.address?.toLowerCase() === address && isAscendPair(p));
-    if (!pair) throw Error('No verified Ascend HYPE pool was found for this token.');
-    return pair;
+    try {
+      const pairs = await json(DEX+'/token-pairs/v1/elysium/'+address);
+      const verified = Array.isArray(pairs) ? pairs.filter(p => p.baseToken?.address?.toLowerCase() === address && isAscendPair(p)) : [];
+      const pair = verified.find(p => p.quoteToken.address.toLowerCase() === WHYPE) ?? verified[0];
+      if (pair) return pair;
+    } catch { /* Try Ascend's own pool reads if discovery is unavailable. */ }
+    const rows = await Promise.allSettled(ascendQuotes.map(quote =>
+      ascendIndex('/pools/'+poolIdentity(address,quote,200,ASCEND_HOOK))));
+    const pool = rows.find(row => row.status === 'fulfilled' && isAscendPool(row.value) &&
+      row.value.token.toLowerCase() === address)?.value;
+    if (pool) return {pairAddress:pool.pool_id,quoteToken:{address:pool.quote,symbol:pool.quote_symbol}};
+    throw Error('No verified Ascend pool was found for this token.');
   });
 }
 export function marketDetails(token) {
   const address = token.address.toLowerCase();
   if (!addressOK(address)) throw Error('Invalid token address.');
-  if (token.venue === 'Ascend') return Promise.allSettled([
-    ascendPair(address),
-    json(ASCEND_API+'/v1/tokens/'+address+'/metadata')
-  ]);
+  if (token.venue === 'Ascend') {
+    const pool = ascendPair(address);
+    return Promise.allSettled([
+      pool.then(async ({pairAddress}) => {
+        const details = await ascendIndex('/pools/'+pairAddress);
+        if (!isAscendPool(details) || details.token.toLowerCase() !== address) throw Error('Ascend pool mismatch.');
+        return {...ascendMarketRow(details),holders:details.holders,fee:details.base_fee_pips,
+          priceQuote:details.last_price,quoteUsd:details.quote_usd};
+      }),
+      json(ASCEND_API+'/v1/tokens/'+address+'/metadata'),
+      pool.then(({pairAddress}) => ascendIndex('/pools/'+pairAddress+'/swaps',{limit:'5'})),
+      pool.then(({pairAddress}) => ascendIndex('/pools/'+pairAddress+'/candles',{tf:'1h',limit:'24'}))
+    ]);
+  }
   if (token.venue === 'Montra') return Promise.allSettled([
     montraMarket(address),
     ...['trades?limit=5','holders?limit=5','candles?interval=1h&limit=24','liquidity'].map(endpoint =>
@@ -140,7 +196,7 @@ export async function dexMarkets(query = 'elysium') {
     if (unique.has(key) && (!ascend || unique.get(key).venue === 'Ascend')) continue;
     const expectedDex = `https://dexscreener.com/elysium/${pair.pairAddress}`;
     unique.set(key,{
-      ...pair.baseToken,address:key,priceUsd:pair.priceUsd,
+      ...pair.baseToken,address:key,priceUsd:pair.priceUsd,marketCapUsd:pair.marketCap,quoteSymbol:pair.quoteToken?.symbol,
       source:'DexScreener',venue:ascend ? 'Ascend' : 'Uniswap v4',
       marketUrl:ascend ? 'https://app.ascendlaunch.xyz/tokens/'+key : /^0x[a-f0-9]{40,64}$/i.test(pair.pairAddress) ? expectedDex : 'https://dexscreener.com/elysium'
     });
@@ -188,10 +244,12 @@ export function warmMarket(row) {
     ...(row.venue === 'Montra' ? [montraMarket(row.address)] : row.venue === 'Ascend' ? [ascendPair(row.address)] : [])
   ]);
 }
-async function quotePaths(token,venue,sell) {
+async function quotePaths(token,venue,sell,ascendInput) {
   if (venue === 'Ascend') {
-    await ascendPair(token);
-    return [[hop(sell ? WHYPE : token,8388608,200,ASCEND_HOOK)]];
+    const input = ascendInput;
+    const launch = hop(sell ? input : token,8388608,200,ASCEND_HOOK);
+    if (input === WHYPE) return [[launch]];
+    return sell ? pathsTo(ZeroAddress).map(path => [launch,...path]) : pathsTo(input).map(path => [...path,launch]);
   }
   if (venue !== 'Montra') return pathsTo(sell ? ZeroAddress : token);
   const market = await montraMarket(token);
@@ -212,13 +270,15 @@ export async function quote(row,account) {
   if (!/^\d+(\.\d{1,18})?$/.test(row.amount)) throw Error('Enter a positive trade amount.');
   const sell = row.side === 'Sell';
   const ascend = row.venue === 'Ascend';
-  const quoteCurrency = ascend ? WHYPE : ZeroAddress;
-  const currencyIn = sell ? token : quoteCurrency;
-  const currencyOut = sell ? quoteCurrency : token;
+  const ascendInput = ascend ? ascendPair(token).then(pair => pair.quoteToken.address.toLowerCase()) : null;
   const metadata = metadataFor(token);
   const amount = sell ? metadata.then(({decimals}) => parseUnits(row.amount,decimals)) : amountIn(row.amount);
-  const trade = Promise.all([quotePaths(token,row.venue,sell),amount]).then(([paths,value]) => {
+  const trade = Promise.all([ascendInput,amount]).then(async ([input,value]) => {
     if (value <= 0n || value >= 2n ** 128n) throw Error('Enter a valid positive trade amount.');
+    const quoteCurrency = input === WHYPE ? WHYPE : ZeroAddress;
+    const currencyIn = sell ? token : quoteCurrency;
+    const currencyOut = sell ? quoteCurrency : token;
+    const paths = await quotePaths(token,row.venue,sell,input);
     return bestQuote(paths,{token,amount:value,currencyIn,currencyOut,sell,ascend},account);
   });
   const [result,{decimals,symbol}] = await Promise.all([trade,metadata]);
@@ -262,7 +322,7 @@ export function transaction(result, from, minimum) {
     [[result.currencyIn,result.path,[],result.amount,minimum]]);
   const sender = '0x0000000000000000000000000000000000000001';
   const router = '0x0000000000000000000000000000000000000002';
-  if (result.ascend) {
+  if (result.ascend && (result.currencyIn === WHYPE || result.currencyOut === WHYPE)) {
     const settle = result.sell
       ? coder.encode(['address','uint256'], [result.currencyIn,result.amount])
       : coder.encode(['address','uint256','bool'], [WHYPE,result.amount,false]);
@@ -281,7 +341,7 @@ export function transaction(result, from, minimum) {
   const v4 = coder.encode(['bytes','bytes[]'], ['0x070c0f',[swap,settle,take]]);
   const sweep = coder.encode(['address','address','uint256'],
     [ZeroAddress,'0x0000000000000000000000000000000000000001',0n]);
-  return { from, to:ROUTER, value:result.sell ? '0x0' : toQuantity(result.amount), data:abi.encodeFunctionData('execute',['0x1004',[v4,sweep],deadline]) };
+  return { from, to:result.ascend ? ASCEND_ROUTER : ROUTER, value:result.sell ? '0x0' : toQuantity(result.amount), data:abi.encodeFunctionData('execute',['0x1004',[v4,sweep],deadline]) };
 }
 
 export async function nextSellApproval(trade, from) {

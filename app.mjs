@@ -1,5 +1,5 @@
 import { formatEther, formatUnits, Wallet, HDNodeWallet, Interface, parseUnits, toQuantity } from './ethers.js';
-import { CHAIN, EXPLORER, RPC, addressOK, amountIn, markets, marketByAddress, marketExample, marketDetails, searchMontra, dexMarkets, warmMarket, quote, rpc, transaction, nextSellApproval } from './chain.mjs';
+import { CHAIN, EXPLORER, RPC, addressOK, amountIn, markets, marketByAddress, marketExample, marketDetails, ascendMarkets, searchMontra, dexMarkets, warmMarket, quote, rpc, transaction, nextSellApproval } from './chain.mjs';
 
 const $ = selector => document.querySelector(selector);
 const rows = [];
@@ -172,19 +172,21 @@ function mergeMarkets(...sources) {
     if (!addressOK(token.address)) continue;
     const address = token.address.toLowerCase();
     const prior = unique.get(address);
-    if (!prior || prior.source !== 'Montra' && (token.source === 'Montra' || prior.venue !== 'Montra' && ['Montra','Ascend'].includes(token.venue))) {
+    if (!prior || prior.source === 'DexScreener' && (token.source !== 'DexScreener' || token.venue !== 'Uniswap v4')) {
       unique.set(address,{...token,address});
     }
   }
   return [...unique.values()];
 }
 const usd = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumSignificantDigits:5});
+const marketCapFormat = new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2});
 function renderMarkets() {
   const query = $('#search').value.toLowerCase().trim();
   const host = $('#markets');
   host.replaceChildren();
   const local = catalog.filter(token => [token.name,token.symbol,token.address].some(value => String(value).toLowerCase().includes(query)));
-  const filtered = mergeMarkets(local,query ? marketSearch : []).slice(0,50);
+  const venue = $('#market-venue').value;
+  const filtered = mergeMarkets(local,query ? marketSearch : []).filter(token => !venue || token.venue === venue).slice(0,60);
   if (!filtered.length) host.textContent = query ? 'No Elysium matches. Search by contract address or add it to a trade.' : 'Market feeds unavailable. Retry or search by contract address.';
   for (const token of filtered) {
     const row = document.createElement('div');
@@ -200,8 +202,9 @@ function renderMarkets() {
     name.rel = 'noopener';
     name.textContent = token.symbol;
     const detail = document.createElement('small');
-    const price = Number(token.priceUsd);
-    detail.textContent = (token.venue === 'Ascend' ? 'Ascend · ' : '') + token.source + (price > 0 && Number.isFinite(price) ? ' · ' + usd.format(price) : '') +
+    const cap = Number(token.marketCapUsd);
+    detail.textContent = token.source + (token.quoteSymbol ? ' · '+token.quoteSymbol : '') +
+      (cap > 0 && Number.isFinite(cap) ? ' · MCap ' + marketCapFormat.format(cap) : '') +
       ' · ' + token.address.slice(0,6) + '…' + token.address.slice(-4);
     label.append(name,detail);
     const button = document.createElement('button');
@@ -233,6 +236,7 @@ async function refreshMarkets() {
   const tasks = [
     markets().then(items => update(items,true)),
     marketByAddress(marketExample).then(item => update([item],true)),
+    ascendMarkets().then(items => update(items,true)),
     dexMarkets().then(items => update(items,false)),
     dexMarkets('ascend').then(items => update(items.filter(item => item.venue === 'Ascend'),false))
   ];
@@ -257,6 +261,56 @@ function searchMarkets() {
   },250);
 }
 
+function drawMarketCapChart(token,market,candles) {
+  const figure = $('#market-chart');
+  const canvas = $('#market-chart-canvas');
+  const ascend = token.venue === 'Ascend';
+  const supplyBasis = Number(market?.marketCapUsd)/Number(market?.priceUsd);
+  const source = ascend ? candles : candles?.candles;
+  const points = (Array.isArray(source) ? source : []).map(candle => {
+    const close = Number(ascend ? candle.c : candle.close);
+    const rate = Number(ascend ? market?.quoteUsd : candle.quoteUsd);
+    return {time:Number(candle.t)*(ascend ? 1000 : 1),cap:close*rate*supplyBasis};
+  }).filter(point => point.cap > 0 && Number.isFinite(point.cap) && Number.isFinite(point.time))
+    .sort((a,b) => a.time-b.time).slice(-24);
+  if (points.length < 2) return;
+  figure.hidden = false;
+  const width = Math.max(1,canvas.clientWidth);
+  const height = 126;
+  const scale = Math.min(window.devicePixelRatio || 1,2);
+  canvas.width = width*scale;
+  canvas.height = height*scale;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale,scale);
+  const min = Math.min(...points.map(point => point.cap));
+  const max = Math.max(...points.map(point => point.cap));
+  const start = points[0].time;
+  const end = points.at(-1).time;
+  const xy = (point,index) => [
+    5+(end === start ? index/(points.length-1) : (point.time-start)/(end-start))*(width-10),
+    max === min ? height/2 : height-8-(point.cap-min)/(max-min)*(height-16)
+  ];
+  for (const y of [8,height/2,height-8]) {
+    ctx.fillStyle = '#dbe6f9';
+    ctx.fillRect(0,y,width,1);
+  }
+  ctx.beginPath();
+  points.forEach((point,index) => {
+    const [x,y] = xy(point,index);
+    if (index === 0) ctx.moveTo(x,y);
+    else ctx.lineTo(x,y);
+  });
+  ctx.strokeStyle = '#2459c8';
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  $('#market-chart-range').textContent = marketCapFormat.format(min) + ' – ' + marketCapFormat.format(max);
+  $('#market-chart-note').textContent = ascend
+    ? 'Estimated with the current supply basis and quote-to-USD rate.'
+    : 'Estimated with the current supply basis and each candle’s quote-to-USD rate.';
+  canvas.setAttribute('aria-label',`Estimated hourly market cap ranged from ${marketCapFormat.format(min)} to ${marketCapFormat.format(max)} across ${points.length} points.`);
+}
+
 let detailRevision = 0;
 let detailedMarket;
 async function showMarketDetails(token) {
@@ -275,6 +329,7 @@ async function showMarketDetails(token) {
   metrics.replaceChildren();
   trades.replaceChildren();
   $('#market-trades-section').hidden = true;
+  $('#market-chart').hidden = true;
   status.textContent = 'Loading market details…';
   dialog.showModal();
 
@@ -294,15 +349,11 @@ async function showMarketDetails(token) {
     const [summary,extra,holders,candles,liquidity] = (await marketDetails(token)).map(entry => entry.value);
     if (revision !== detailRevision || !dialog.open) return;
     const market = Array.isArray(summary) ? summary[0] : summary;
-    metric('Price',dollars(market?.priceUsd ?? token.priceUsd));
+    metric('Market cap',dollars(market?.marketCapUsd ?? token.marketCapUsd));
     if (token.venue === 'Montra') {
-      metric('Price in quote asset',market?.price && market?.quote?.symbol ? `${market.price} ${market.quote.symbol}` : null);
       metric('24h volume',dollars(market?.volume24hUsd));
-      metric('Market cap',dollars(market?.marketCapUsd));
       metric('Holders',market?.holders ?? holders?.count);
       metric('Pool fee',Number.isFinite(market?.totalFeePips) ? market.totalFeePips/10000+'%' : null);
-      const last = candles?.candles?.at(-1);
-      metric('Latest hourly close',last?.close && market?.quote?.symbol ? `${last.close} ${market.quote.symbol}` : null);
       const latest = liquidity?.hours?.at(-1);
       metric('Outside liquidity',Number.isFinite(latest?.outsideShareBps) ? latest.outsideShareBps/100+'%' : null);
       for (const entry of extra?.trades?.slice(0,5) ?? []) {
@@ -319,12 +370,14 @@ async function showMarketDetails(token) {
       $('#market-trades-section').hidden = !trades.childElementCount;
     } else if (token.venue === 'Ascend') {
       metric('Metadata',extra?.name || extra?.symbol);
-      metric('24h volume',dollars(market?.volume?.h24));
-      metric('Liquidity',dollars(market?.liquidity?.usd));
-      metric('Quote asset','HYPE via WHYPE');
+      metric('24h volume',dollars(market?.volume24hUsd));
+      metric('Holders',market?.holders);
+      metric('Base pool fee',Number.isFinite(market?.fee) ? market.fee/10000+'%' : null);
+      metric('Pool quote asset',market?.quoteSymbol ?? token.quoteSymbol);
     }
-    status.textContent = market ? 'Price source: '+(market.source ?? (token.venue === 'Montra' ? 'Montra' : 'DexScreener'))
-      : 'Live details are unavailable. Showing the last market price when available.';
+    if (market) drawMarketCapChart(token,market,candles);
+    status.textContent = market ? 'Source: '+(market.source ?? (token.venue === 'Montra' ? 'Montra' : 'DexScreener'))
+      : 'Live details are unavailable. Showing the last market cap when available.';
   } catch {
     if (revision === detailRevision && dialog.open) status.textContent = 'Market details are unavailable.';
   }
@@ -1224,6 +1277,7 @@ $('#slippage').addEventListener('input', () => { rows.forEach(clearPreview); ren
 $('#add').addEventListener('click', () => addRow());
 $('#refresh').addEventListener('click', refreshMarkets);
 $('#search').addEventListener('input', searchMarkets);
+$('#market-venue').addEventListener('change',renderMarkets);
 const handoff = new URLSearchParams(location.hash.slice(1));
 for (const line of handoff.getAll('trade').slice(0,12)) {
   const [side,address,amount,venue,...extra] = line.split(',');

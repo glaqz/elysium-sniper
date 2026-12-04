@@ -17,7 +17,7 @@
 </section>
 <div class="layout">
 <section class="panel discovery" id="markets-panel"><div class="panel-head"><div><h2>Elysium markets</h2><p>Montra, Ascend and DexScreener</p></div><button id="refresh" aria-label="Refresh markets">↻</button></div>
-<input id="search" type="search" placeholder="Search name, symbol or address" aria-label="Search markets">
+<div class="market-filters"><input id="search" type="search" placeholder="Search name or contract" aria-label="Search markets"><select id="market-venue" aria-label="Filter market venue"><option value="">All venues</option><option>Montra</option><option>Ascend</option><option>Uniswap v4</option></select></div>
 <div id="markets" aria-live="polite">Loading markets…</div>
 </section>
 <div class="desk">
@@ -103,6 +103,11 @@
 <p id="market-contract"></p>
 <p id="market-detail-status" role="status"></p>
 <dl id="market-metrics"></dl>
+<figure id="market-chart" hidden>
+<figcaption><strong>Market cap · hourly</strong><span id="market-chart-range"></span></figcaption>
+<canvas id="market-chart-canvas" role="img" aria-label="Estimated hourly market capitalization"></canvas>
+<small id="market-chart-note"></small>
+</figure>
 <section id="market-trades-section" hidden><h3>Recent swaps</h3><ol id="market-trades"></ol></section>
 <div class="wallet-dialog-actions"><button id="market-use-sniper" class="primary">Use in sniper</button><a id="market-external" target="_blank" rel="noopener">View market</a><a id="market-docs" target="_blank" rel="noopener">API docs</a></div>
 </dialog>
